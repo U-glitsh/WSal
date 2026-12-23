@@ -1,0 +1,264 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(value) {
+      return value is timestamp && value <= request.time;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidMemberList(members) {
+      return members is list &&
+             members.size() >= 1 &&
+             members.size() <= 20 &&
+             members[0] is string &&
+             members[0].size() >= 1 &&
+             members[0].size() <= 128;
+    }
+
+    // --- Domain Validation Blueprints ---
+    function isValidPrivateUser(data, userId) {
+      return data.uid is string && data.uid == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             isValidOptionalString(data, 'photoUrl', 500) &&
+             isValidOptionalString(data, 'bio', 200) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicProfile(data, userId) {
+      return data.uid is string && data.uid == userId &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.handle is string && data.handle.size() >= 2 && data.handle.size() <= 40 &&
+             isValidOptionalString(data, 'bio', 200) &&
+             isValidOptionalString(data, 'photoUrl', 500) &&
+             data.avatarColorIndex is int && data.avatarColorIndex >= 0 && data.avatarColorIndex <= 7 &&
+             data.status in ['online', 'away', 'offline'] &&
+             data.discoverable is bool &&
+             isValidTimestamp(data.lastSeenAt) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidConversation(data) {
+      return data.type in ['direct', 'group', 'saved'] &&
+             data.title is string && data.title.size() <= 80 &&
+             isValidOptionalString(data, 'description', 200) &&
+             isValidOptionalString(data, 'directKey', 260) &&
+             data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+             isValidMemberList(data.memberUids) &&
+             data.memberNames is map && data.memberNames.size() >= 1 && data.memberNames.size() <= 20 &&
+             data.memberColors is map && data.memberColors.size() >= 1 && data.memberColors.size() <= 20 &&
+             (!('memberPhotos' in data) || (data.memberPhotos is map && data.memberPhotos.size() <= 20)) &&
+             data.lastMessageText is string && data.lastMessageText.size() <= 500 &&
+             data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128 &&
+             data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 60 &&
+             isValidTimestamp(data.lastMessageAt) &&
+             data.unreadCounts is map && data.unreadCounts.size() <= 20 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMessage(data, conversationId) {
+      return data.conversationId is string && data.conversationId == conversationId &&
+             data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 2000 &&
+             data.messageType in ['text', 'system'] &&
+             isValidOptionalString(data, 'replyToMessageId', 128) &&
+             isValidOptionalString(data, 'replyToText', 160) &&
+             isValidOptionalString(data, 'replyToSenderName', 60) &&
+             isValidMemberList(data.memberUids) &&
+             data.edited is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- 1. Private Users Collection (Strict PII Isolation) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'email', 'photoUrl', 'bio', 'createdAt', 'updatedAt']) &&
+                       isValidPrivateUser(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPrivateUser(incoming(), userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoUrl', 'bio', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 2. Public Profiles Directory (No PII: no email/phone/address) ---
+    match /public_profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.discoverable == true;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().keys().hasAll(['uid', 'displayName', 'handle', 'avatarColorIndex', 'status', 'discoverable', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'displayName', 'handle', 'bio', 'photoUrl', 'avatarColorIndex', 'status', 'discoverable', 'lastSeenAt', 'createdAt', 'updatedAt']) &&
+                       isValidPublicProfile(incoming(), userId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming(), userId) &&
+                       request.auth.uid == userId &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'handle', 'bio', 'photoUrl', 'avatarColorIndex',
+                         'status', 'discoverable', 'lastSeenAt', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- 3. Conversations Collection (Strictly Member-Scoped) ---
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() &&
+                    isValidId(conversationId) &&
+                    request.auth.uid in existing().memberUids;
+
+      allow list: if isSignedIn() &&
+                     request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       incoming().keys().hasAll([
+                         'type', 'title', 'createdBy', 'memberUids', 'memberNames',
+                         'memberColors', 'lastMessageText', 'lastMessageSenderId',
+                         'lastMessageSenderName', 'lastMessageAt', 'unreadCounts',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'type', 'title', 'description', 'directKey', 'createdBy',
+                         'memberUids', 'memberNames', 'memberColors', 'memberPhotos',
+                         'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName',
+                         'lastMessageAt', 'unreadCounts', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidConversation(incoming()) &&
+                       incoming().createdBy == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       ((incoming().type == 'saved' && incoming().memberUids.size() == 1) ||
+                        (incoming().type == 'direct' && incoming().memberUids.size() == 2) ||
+                        (incoming().type == 'group' && incoming().title.size() >= 1));
+
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidConversation(incoming()) &&
+                       request.auth.uid in existing().memberUids &&
+                       incoming().createdBy == existing().createdBy &&
+                       incoming().type == existing().type &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: New message preview & unread count update
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'lastMessageText', 'lastMessageSenderId', 'lastMessageSenderName',
+                           'lastMessageAt', 'unreadCounts', 'updatedAt'
+                         ]) ||
+                         // Action: Mark conversation read
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'unreadCounts', 'updatedAt'
+                         ]) ||
+                         // Action: Creator edits group details or membership
+                         (existing().type == 'group' &&
+                          existing().createdBy == request.auth.uid &&
+                          incoming().title.size() >= 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'title', 'description', 'memberUids', 'memberNames',
+                            'memberColors', 'memberPhotos', 'unreadCounts', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       (existing().createdBy == request.auth.uid ||
+                        (existing().type == 'direct' && request.auth.uid in existing().memberUids));
+
+      // --- 4. Messages Subcollection (Denormalized memberUids for fast secure access) ---
+      match /messages/{messageId} {
+        allow get: if isSignedIn() &&
+                      isValidId(conversationId) &&
+                      isValidId(messageId) &&
+                      request.auth.uid in existing().memberUids;
+
+        allow list: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         incoming().keys().hasAll([
+                           'conversationId', 'senderId', 'senderName', 'text',
+                           'messageType', 'memberUids', 'edited', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'conversationId', 'senderId', 'senderName', 'text',
+                           'messageType', 'replyToMessageId', 'replyToText',
+                           'replyToSenderName', 'memberUids', 'edited', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidMessage(incoming(), conversationId) &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().edited == false &&
+                         request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids;
+
+        allow update: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         isValidMessage(incoming(), conversationId) &&
+                         existing().senderId == request.auth.uid &&
+                         existing().messageType == 'text' &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().conversationId == existing().conversationId &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().edited == true &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'updatedAt']);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(conversationId) &&
+                         isValidId(messageId) &&
+                         existing().senderId == request.auth.uid;
+      }
+    }
+  }
+}

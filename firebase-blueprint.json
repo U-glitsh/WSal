@@ -1,0 +1,285 @@
+{
+  "entities": {
+    "PrivateUser": {
+      "title": "Private User Profile",
+      "description": "PII-isolated private profile accessible only by the owning user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document path ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name (1 to 60 characters)."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address stored strictly in the private collection."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional profile avatar URL."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional short bio (up to 200 characters)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "Public Chat Profile",
+      "description": "PII-free user profile directory entry for discovering chat contacts without exposing email or phone.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document path ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name (1 to 60 characters)."
+        },
+        "handle": {
+          "type": "string",
+          "description": "Short lowercase searchable handle (2 to 40 characters)."
+        },
+        "bio": {
+          "type": "string",
+          "description": "Optional public status line / bio (up to 200 characters)."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL."
+        },
+        "avatarColorIndex": {
+          "type": "integer",
+          "description": "Deterministic avatar palette index from 0 to 7."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["online", "away", "offline"],
+          "description": "Current presence state."
+        },
+        "discoverable": {
+          "type": "boolean",
+          "description": "Whether other signed-in users can list this profile when searching for contacts."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned presence timestamp (FieldValue.serverTimestamp())."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned last update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "handle",
+        "avatarColorIndex",
+        "status",
+        "discoverable",
+        "lastSeenAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Conversation": {
+      "title": "Chat Conversation",
+      "description": "Direct, self-notes, or group conversation room scoped strictly to its members.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["direct", "group", "saved"],
+          "description": "Conversation type: 1-on-1 direct, group chat, or personal saved messages."
+        },
+        "title": {
+          "type": "string",
+          "description": "Group or saved chat title (0 to 80 characters)."
+        },
+        "description": {
+          "type": "string",
+          "description": "Optional group description (up to 200 characters)."
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "UID of the creator."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of participant UIDs (1 to 20 members)."
+        },
+        "memberNames": {
+          "type": "object",
+          "description": "Denormalized map of member UID to display name."
+        },
+        "memberColors": {
+          "type": "object",
+          "description": "Denormalized map of member UID to avatar color index."
+        },
+        "memberPhotos": {
+          "type": "object",
+          "description": "Optional denormalized map of member UID to avatar URL."
+        },
+        "directKey": {
+          "type": "string",
+          "description": "Optional deterministic key for direct chats."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview text of the latest message (0 to 500 characters)."
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "description": "UID of the latest message sender."
+        },
+        "lastMessageSenderName": {
+          "type": "string",
+          "description": "Display name of the latest message sender."
+        },
+        "lastMessageAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned timestamp of the latest message (FieldValue.serverTimestamp())."
+        },
+        "unreadCounts": {
+          "type": "object",
+          "description": "Map of member UID to unread message count integer."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "type",
+        "title",
+        "createdBy",
+        "memberUids",
+        "memberNames",
+        "memberColors",
+        "lastMessageText",
+        "lastMessageSenderId",
+        "lastMessageSenderName",
+        "lastMessageAt",
+        "unreadCounts",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Message": {
+      "title": "Chat Message",
+      "description": "Individual message inside a conversation subcollection with denormalized memberUids.",
+      "type": "object",
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "description": "Parent conversation document ID."
+        },
+        "senderId": {
+          "type": "string",
+          "description": "UID of the message author."
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Denormalized display name of the author."
+        },
+        "text": {
+          "type": "string",
+          "description": "Message text content (1 to 2000 characters)."
+        },
+        "messageType": {
+          "type": "string",
+          "enum": ["text", "system"],
+          "description": "Message type."
+        },
+        "replyToMessageId": {
+          "type": "string",
+          "description": "Optional ID of the message being replied to."
+        },
+        "replyToText": {
+          "type": "string",
+          "description": "Optional snippet of the message being replied to."
+        },
+        "replyToSenderName": {
+          "type": "string",
+          "description": "Optional sender name of the message being replied to."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized participant UIDs matching the parent conversation (1 to 20 members)."
+        },
+        "edited": {
+          "type": "boolean",
+          "description": "Whether the author edited this message after sending."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server-assigned update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "conversationId",
+        "senderId",
+        "senderName",
+        "text",
+        "messageType",
+        "memberUids",
+        "edited",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "PII-isolated private user profiles owned and readable strictly by the authenticated user."
+    },
+    "/public_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "PII-free user directory profiles discoverable by signed-in users when discoverable is true."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "Direct, group, and saved-notes conversation rooms accessible only to memberUids."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Real-time messages inside a conversation with denormalized memberUids for fast secure access."
+    }
+  }
+}
